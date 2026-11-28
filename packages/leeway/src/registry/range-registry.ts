@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { JsonValue } from "../json-value.ts";
 import { type Pool, Pools } from "./pools.ts";
 
 export type RangeEntry = {
@@ -62,6 +63,17 @@ type RegistryFile = {
     folders: Record<string, unknown>;
 };
 
+type ParsedRegistry = {
+    fields: Record<string, unknown>;
+    folders: ParsedFolder[];
+};
+
+type ParsedFolder = {
+    key: string;
+    raw: unknown;
+    range: StoredRange | undefined;
+};
+
 type RegistryWrite = (registry: RegistryFile) => Promise<void>;
 
 export class RangeRegistry {
@@ -76,7 +88,7 @@ export class RangeRegistry {
         if (!options.move && RangeRegistry.hasReadableRange(registry, options.folder, options.platform)) {
             const plan = await RangeRegistry.planClaim(options, registry);
 
-            if (isDeepStrictEqual(plan.registry, registry)) {
+            if (isDeepStrictEqual(RangeRegistry.fileOf(plan.registry), RangeRegistry.fileOf(registry))) {
                 return plan.claim;
             }
         }
@@ -84,28 +96,28 @@ export class RangeRegistry {
         return RangeRegistry.whileLocked(options.registryPath, options.now, async write => {
             const lockedPlan = await RangeRegistry.planClaim(options, RangeRegistry.read(options.registryPath));
 
-            await write(lockedPlan.registry);
+            await write(RangeRegistry.fileOf(lockedPlan.registry));
 
             return lockedPlan.claim;
         });
     }
 
     static pools(registryPath = RangeRegistry.defaultPath(os.homedir())): Pool[] {
-        return RangeRegistry.poolsOf(RangeRegistry.read(registryPath), registryPath);
+        return RangeRegistry.poolsOf(RangeRegistry.readFile(registryPath), registryPath);
     }
 
     static async setPools(texts: readonly string[], registryPath = RangeRegistry.defaultPath(os.homedir())): Promise<void> {
         const pools = Pools.ofTexts(texts);
 
-        await RangeRegistry.whileLocked(registryPath, Date.now, write => write({ ...RangeRegistry.read(registryPath), pools }));
+        await RangeRegistry.whileLocked(registryPath, Date.now, write => write({ ...RangeRegistry.readFile(registryPath), pools }));
     }
 
     static async resetPools(registryPath = RangeRegistry.defaultPath(os.homedir())): Promise<void> {
         await RangeRegistry.whileLocked(registryPath, Date.now, async write => {
-            const { pools, ...registry } = RangeRegistry.read(registryPath);
+            const { pools, ...file } = RangeRegistry.readFile(registryPath);
 
             if (pools !== undefined) {
-                await write(registry);
+                await write(file);
             }
         });
     }
@@ -136,11 +148,7 @@ export class RangeRegistry {
         registryPath = RangeRegistry.defaultPath(os.homedir()),
         pathExists: (candidate: string) => boolean = fs.existsSync,
     ): RangeEntry[] {
-        return Object.entries(RangeRegistry.read(registryPath).folders).flatMap(([folder, value]) => {
-            const range = RangeRegistry.readableRange(value);
-
-            return range && pathExists(folder) ? [{ folder, ...range }] : [];
-        });
+        return RangeRegistry.entriesOf(RangeRegistry.read(registryPath).folders).filter(entry => pathExists(entry.folder));
     }
 
     static entryOfFolder(entries: RangeEntry[], folder: string, platform: NodeJS.Platform): RangeEntry | undefined {
@@ -159,16 +167,14 @@ export class RangeRegistry {
         return platform === "win32" ? path.win32.resolve(folder).toLowerCase() : path.posix.resolve(folder);
     }
 
-    private static hasReadableRange(registry: RegistryFile, folder: string, platform: NodeJS.Platform): boolean {
-        return Object.entries(registry.folders).some(
-            ([key, value]) => RangeRegistry.isSameFolder(key, folder, platform) && RangeRegistry.readableRange(value) !== undefined,
-        );
+    private static hasReadableRange(registry: ParsedRegistry, folder: string, platform: NodeJS.Platform): boolean {
+        return RangeRegistry.entriesOf(registry.folders).some(entry => RangeRegistry.isSameFolder(entry.folder, folder, platform));
     }
 
     private static async planClaim(
         { registryPath, folder: folderPath, names, pinned = {}, move = false, platform, pathExists, testPort }: ClaimRangeOptions,
-        registry: RegistryFile,
-    ): Promise<{ registry: RegistryFile; claim: RangeClaim }> {
+        registry: ParsedRegistry,
+    ): Promise<{ registry: ParsedRegistry; claim: RangeClaim }> {
         const portStates = new Map<number, PortBindState>();
         const testPortOnce = async (port: number) => {
             const state = portStates.get(port) ?? (await testPort(port));
@@ -177,19 +183,18 @@ export class RangeRegistry {
             return state;
         };
         const folder = RangeRegistry.folderKey(folderPath, platform);
-        const pools = RangeRegistry.poolsOf(registry, registryPath);
+        const pools = RangeRegistry.poolsOf(registry.fields, registryPath);
 
         RangeRegistry.refusePinnedInPools(pinned, pools);
 
-        const entries = Object.entries(registry.folders);
-        const isOwn = ([key]: [string, unknown]) => RangeRegistry.folderKey(key, platform) === folder;
-        const own = entries.filter(isOwn);
+        const isOwn = ({ key }: ParsedFolder) => RangeRegistry.folderKey(key, platform) === folder;
+        const own = registry.folders.filter(isOwn);
         const [current] = RangeRegistry.readableRanges(own);
-        const ownKeys = Object.fromEntries(own.flatMap(([, value]) => (isObject(value) ? Object.entries(value) : [])));
-        const others = entries.filter(pair => !isOwn(pair));
+        const ownKeys = Object.fromEntries(own.flatMap(({ raw }) => (JsonValue.isObject(raw) ? Object.entries(raw) : [])));
+        const others = registry.folders.filter(entry => !isOwn(entry));
         const keepable = move ? undefined : current;
         const kept = keepable && (await RangeRegistry.keep(keepable, names, RangeRegistry.readableRanges(others), pools, testPortOnce));
-        const living = kept ? others : others.filter(([key]) => pathExists(key));
+        const living = kept ? others : others.filter(({ key }) => pathExists(key));
         const occupied = [...RangeRegistry.readableRanges(living), ...(move && current ? [current] : [])];
         const range = kept ?? (await RangeRegistry.place(keepable, occupied, names, pools, testPortOnce));
 
@@ -200,7 +205,7 @@ export class RangeRegistry {
         }
 
         return {
-            registry: { ...registry, folders: { ...Object.fromEntries(living), [folder]: { ...ownKeys, ...range } } },
+            registry: { fields: registry.fields, folders: [...living, { key: folder, raw: { ...ownKeys, ...range }, range }] },
             claim: {
                 entry: { folder, ...range },
                 previous: current && { folder, ...current },
@@ -228,19 +233,14 @@ export class RangeRegistry {
         write: RegistryWrite,
     ): Promise<RangeEntry> {
         const registry = RangeRegistry.read(registryPath);
-        const entries = Object.entries(registry.folders);
-        const isOwn = ([key]: [string, unknown]) => RangeRegistry.isSameFolder(key, folder, platform);
-        const [released] = entries.filter(isOwn).flatMap(([key, value]) => {
-            const range = RangeRegistry.readableRange(value);
-
-            return range ? [{ folder: key, ...range }] : [];
-        });
+        const isOwn = ({ key }: ParsedFolder) => RangeRegistry.isSameFolder(key, folder, platform);
+        const [released] = RangeRegistry.entriesOf(registry.folders.filter(isOwn));
 
         if (!released) {
             throw new Error(`leeway: ${folder} has no range`);
         }
 
-        await write({ ...registry, folders: Object.fromEntries(entries.filter(pair => !isOwn(pair))) });
+        await write(RangeRegistry.fileOf({ ...registry, folders: registry.folders.filter(entry => !isOwn(entry)) }));
 
         return released;
     }
@@ -400,7 +400,20 @@ export class RangeRegistry {
         return undefined;
     }
 
-    private static read(registryPath: string): RegistryFile {
+    private static read(registryPath: string): ParsedRegistry {
+        const { folders, ...fields } = RangeRegistry.readFile(registryPath);
+
+        return {
+            fields,
+            folders: Object.entries(folders).map(([key, raw]) => ({ key, raw, range: RangeRegistry.readableRange(raw) })),
+        };
+    }
+
+    private static fileOf({ fields, folders }: ParsedRegistry): RegistryFile {
+        return { ...fields, folders: Object.fromEntries(folders.map(({ key, raw }) => [key, raw])) };
+    }
+
+    private static readFile(registryPath: string): RegistryFile {
         let text: string;
 
         try {
@@ -415,47 +428,51 @@ export class RangeRegistry {
 
         const registry = parseJson(text);
 
-        if (!isObject(registry) || !isObject(registry.folders)) {
+        if (!JsonValue.isObject(registry) || !JsonValue.isObject(registry.folders)) {
             throw new Error(`leeway: ${registryPath} is not a valid range registry; fix or delete it`);
         }
 
         return { ...registry, folders: registry.folders };
     }
 
-    private static poolsOf(registry: RegistryFile, registryPath: string): Pool[] {
-        if (!("pools" in registry)) {
+    private static poolsOf(fields: Record<string, unknown>, registryPath: string): Pool[] {
+        if (!("pools" in fields)) {
             return Pools.DEFAULT;
         }
 
-        const problem = Pools.problem(registry.pools);
+        const parsed = Pools.parse(fields.pools);
 
-        if (problem) {
+        if (!parsed.ok) {
             throw new Error(
-                `leeway: the pools in ${registryPath} are unreadable (${problem}); fix it with leeway pools set or leeway pools reset`,
+                `leeway: the pools in ${registryPath} are unreadable (${parsed.problem}); fix it with leeway pools set or leeway pools reset`,
             );
         }
 
-        return registry.pools as Pool[];
+        return parsed.pools;
     }
 
-    private static readableRanges(pairs: [string, unknown][]): StoredRange[] {
-        return pairs.flatMap(([, value]) => RangeRegistry.readableRange(value) ?? []);
+    private static readableRanges(folders: ParsedFolder[]): StoredRange[] {
+        return folders.flatMap(({ range }) => range ?? []);
+    }
+
+    private static entriesOf(folders: ParsedFolder[]): RangeEntry[] {
+        return folders.flatMap(({ key, range }) => (range ? [{ folder: key, ...range }] : []));
     }
 
     private static readableRange(value: unknown): StoredRange | undefined {
         const span = Pools.readable(value);
 
-        if (!span || !isObject(value)) {
+        if (!span || !JsonValue.isObject(value)) {
             return undefined;
         }
 
         const { start, end } = span;
-        const { ports } = value;
-        const hasReadablePorts =
-            isObject(ports) &&
-            Object.values(ports).every(port => typeof port === "number" && Number.isInteger(port) && port >= start && port <= end);
+        const stored = JsonValue.isObject(value.ports) ? Object.entries(value.ports) : [];
+        const ports = stored.flatMap(([name, port]) =>
+            JsonValue.isPort(port) && port >= start && port <= end ? [[name, port] as const] : [],
+        );
 
-        return { start, end, ports: hasReadablePorts ? (ports as Record<string, number>) : {} };
+        return { start, end, ports: ports.length === stored.length ? Object.fromEntries(ports) : {} };
     }
 
     private static async firstBlockedPort(
@@ -548,10 +565,6 @@ function parseJson(text: string): unknown {
     } catch {
         return undefined;
     }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function delay(ms: number): Promise<void> {

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import schema from "../schema.json" with { type: "json" };
-import type { LeewayConfig, LeewayPinnedPorts } from "./dev-ports.ts";
+import type { LeewayCatalogue, LeewayConfig, LeewayPinnedPorts } from "./dev-ports.ts";
+import { JsonValue } from "./json-value.ts";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -52,13 +53,13 @@ export class ConfigFile {
     private static read(file: string): LeewayConfig {
         const content = ConfigFile.readJson(file);
 
-        if (!isObject(content)) {
+        if (!JsonValue.isObject(content)) {
             throw new Error(
                 `leeway: ${file} must be an object of { "ports": ${PORTS_SHAPE}, "pinned"?: ${PORTS_SHAPE}, "agentGuard"?: <boolean> }`,
             );
         }
 
-        if (!isObject(content.ports) || Object.keys(content.ports).length === 0) {
+        if (!JsonValue.isObject(content.ports) || Object.keys(content.ports).length === 0) {
             throw new Error(`leeway: ${file} needs "ports": ${PORTS_SHAPE}`);
         }
 
@@ -76,25 +77,22 @@ export class ConfigFile {
             throw new Error(`leeway: "$schema" in ${file} must be a string`);
         }
 
-        if (content.pinned !== undefined && !isObject(content.pinned)) {
+        if (content.pinned !== undefined && !JsonValue.isObject(content.pinned)) {
             throw new Error(`leeway: "pinned" in ${file} must be ${PORTS_SHAPE}`);
         }
 
-        const pinned = content.pinned ?? {};
-
-        ConfigFile.checkEntries(content.ports, file);
-        ConfigFile.checkEntries(pinned, file);
-
-        const inBoth = Object.keys(pinned).find(name => Object.hasOwn(content.ports as object, name));
+        const ports = ConfigFile.portEntries(content.ports, file);
+        const pinned = ConfigFile.portEntries(content.pinned ?? {}, file);
+        const inBoth = Object.keys(pinned).find(name => Object.hasOwn(ports, name));
 
         if (inBoth !== undefined) {
             throw new Error(`leeway: ${inBoth} in ${file} is in both ports and pinned`);
         }
 
-        ConfigFile.checkCaseClash([...Object.keys(content.ports), ...Object.keys(pinned)], file);
-        ConfigFile.checkSharedPort(content.ports as LeewayConfig["ports"], pinned as LeewayPinnedPorts, file);
+        ConfigFile.checkCaseClash([...Object.keys(ports), ...Object.keys(pinned)], file);
+        ConfigFile.checkSharedPort(ports, pinned, file);
 
-        return content as LeewayConfig;
+        return { ports, pinned: content.pinned === undefined ? undefined : pinned, agentGuard: content.agentGuard };
     }
 
     private static checkCaseClash(names: string[], file: string): void {
@@ -135,26 +133,30 @@ export class ConfigFile {
         }
     }
 
-    private static checkEntries(entries: Record<string, unknown>, file: string): void {
-        for (const [name, entry] of Object.entries(entries)) {
-            if (!ENV_NAME.test(name)) {
-                throw new Error(
-                    `leeway: ${JSON.stringify(name)} in ${file} is not an environment variable name (letters, digits, _; not starting with a digit)`,
-                );
-            }
+    private static portEntries(entries: Record<string, unknown>, file: string): LeewayCatalogue {
+        return Object.fromEntries(Object.entries(entries).map(([name, entry]) => [name, ConfigFile.portEntry(name, entry, file)]));
+    }
 
-            if (name === ConfigFile.ALL_PORTS_VARIABLE) {
-                throw new Error(`leeway: ${name} in ${file} is reserved for the {{${name}}} placeholder`);
-            }
-
-            if (name.toUpperCase() === ConfigFile.FOLDER_VARIABLE) {
-                throw new Error(`leeway: ${name} in ${file} is reserved for the folder leeway hands down`);
-            }
-
-            if (!isPort((entry as { port?: unknown } | null)?.port)) {
-                throw new Error(`leeway: ${name} in ${file} needs a "port" that is an integer 1-65535`);
-            }
+    private static portEntry(name: string, entry: unknown, file: string): LeewayCatalogue[string] {
+        if (!ENV_NAME.test(name)) {
+            throw new Error(
+                `leeway: ${JSON.stringify(name)} in ${file} is not an environment variable name (letters, digits, _; not starting with a digit)`,
+            );
         }
+
+        if (name === ConfigFile.ALL_PORTS_VARIABLE) {
+            throw new Error(`leeway: ${name} in ${file} is reserved for the {{${name}}} placeholder`);
+        }
+
+        if (name.toUpperCase() === ConfigFile.FOLDER_VARIABLE) {
+            throw new Error(`leeway: ${name} in ${file} is reserved for the folder leeway hands down`);
+        }
+
+        if (!JsonValue.isObject(entry) || !JsonValue.isPort(entry.port)) {
+            throw new Error(`leeway: ${name} in ${file} needs a "port" that is an integer 1-65535`);
+        }
+
+        return { ...entry, port: entry.port };
     }
 
     private static readJson(file: string): unknown {
@@ -167,12 +169,4 @@ export class ConfigFile {
             throw new Error(`leeway: ${file} is not valid JSON`);
         }
     }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isPort(value: unknown): boolean {
-    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
 }

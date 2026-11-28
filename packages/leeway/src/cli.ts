@@ -27,49 +27,160 @@ const USAGE = [
     "       leeway --help | -h | --version",
 ].join("\n");
 
-const SUBCOMMANDS = new Set(["env", "list", "kill", "move", "release", "pools"]);
+type LeewayCommand =
+    | { kind: "help" }
+    | { kind: "version" }
+    | { kind: "exec"; request: ExecRequest }
+    | { kind: "env"; asExports: boolean }
+    | { kind: "list"; asJson: boolean }
+    | { kind: "kill"; scope: KillScope }
+    | { kind: "move" }
+    | { kind: "release"; folder: string | undefined }
+    | { kind: "pools" }
+    | { kind: "pools set"; texts: string[] }
+    | { kind: "pools reset" };
+
+type KillScope = "folder" | "orphans" | number;
 
 async function runLeeway(): Promise<void> {
-    const args = process.argv.slice(2);
-    const [subcommand, ...rest] = args;
-    const request = SUBCOMMANDS.has(subcommand ?? "") ? undefined : ExecCommand.requestOf(args);
+    const command = commandOf(process.argv.slice(2));
 
-    if (subcommand === "--help" || subcommand === "-h") {
-        process.stdout.write(`${USAGE}\n`);
-    } else if (subcommand === "--version") {
-        const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-
-        process.stdout.write(`${version}\n`);
-    } else if (request) {
-        await execWithPorts(ConfigFile.find(process.cwd()), request);
-    } else if (subcommand === "env" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--export"))) {
-        await printEnvLines(ConfigFile.find(process.cwd()), rest[0] === "--export");
-    } else if (subcommand === "list" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
-        const pools = RangeRegistry.pools();
-        const listing = RangeListing.collect(RangeRegistry.livingEntries(), ListenerScan.listeners(), pools, () => ProcessTree.rows());
-
-        process.stdout.write(
-            rest.length === 0
-                ? RangeListing.render(listing, pools, ConfigFile.folderOf(process.cwd()), process.platform)
-                : `${JSON.stringify(listing, undefined, 4)}\n`,
-        );
-    } else if (subcommand === "kill" && rest.length <= 1 && rest.every(arg => /^\d+$/.test(arg) || arg === "--orphans")) {
-        killRange(rest[0]);
-    } else if (subcommand === "move" && rest.length === 0) {
-        await moveRange(ConfigFile.find(process.cwd()));
-    } else if (subcommand === "release" && rest.length <= 1 && rest.every(arg => !arg.startsWith("-"))) {
-        await releaseRange(rest[0]);
-    } else if (subcommand === "pools" && rest[0] === "set") {
-        await RangeRegistry.setPools(rest.slice(1));
-        printPools();
-    } else if (subcommand === "pools" && rest.length === 1 && rest[0] === "reset") {
-        await RangeRegistry.resetPools();
-        printPools();
-    } else if (subcommand === "pools" && rest.length === 0) {
-        printPools();
-    } else {
+    if (!command) {
         failWith(USAGE);
     }
+
+    switch (command.kind) {
+        case "help":
+            process.stdout.write(`${USAGE}\n`);
+            break;
+        case "version":
+            printVersion();
+            break;
+        case "exec":
+            await execWithPorts(ConfigFile.find(process.cwd()), command.request);
+            break;
+        case "env":
+            await printEnvLines(ConfigFile.find(process.cwd()), command.asExports);
+            break;
+        case "list":
+            printListing(command.asJson);
+            break;
+        case "kill":
+            killRange(command.scope);
+            break;
+        case "move":
+            await moveRange(ConfigFile.find(process.cwd()));
+            break;
+        case "release":
+            await releaseRange(command.folder);
+            break;
+        case "pools":
+            printPools();
+            break;
+        case "pools set":
+            await RangeRegistry.setPools(command.texts);
+            printPools();
+            break;
+        case "pools reset":
+            await RangeRegistry.resetPools();
+            printPools();
+            break;
+    }
+}
+
+function commandOf(args: string[]): LeewayCommand | undefined {
+    const [subcommand, ...rest] = args;
+
+    switch (subcommand) {
+        case "--help":
+        case "-h":
+            return { kind: "help" };
+        case "--version":
+            return { kind: "version" };
+        case "env": {
+            const asExports = flagOf(rest, "--export");
+
+            return asExports === undefined ? undefined : { kind: "env", asExports };
+        }
+        case "list": {
+            const asJson = flagOf(rest, "--json");
+
+            return asJson === undefined ? undefined : { kind: "list", asJson };
+        }
+        case "kill": {
+            const scope = killScopeOf(rest);
+
+            return scope === undefined ? undefined : { kind: "kill", scope };
+        }
+        case "move":
+            return rest.length === 0 ? { kind: "move" } : undefined;
+        case "release":
+            return rest.length <= 1 && !rest[0]?.startsWith("-") ? { kind: "release", folder: rest[0] } : undefined;
+        case "pools":
+            return poolsCommandOf(rest);
+        default: {
+            const request = ExecCommand.requestOf(args);
+
+            return request && { kind: "exec", request };
+        }
+    }
+}
+
+function flagOf(rest: string[], flag: string): boolean | undefined {
+    if (rest.length === 0) {
+        return false;
+    }
+
+    return rest.length === 1 && rest[0] === flag ? true : undefined;
+}
+
+function killScopeOf(rest: string[]): KillScope | undefined {
+    const [arg, ...extra] = rest;
+
+    if (arg === undefined) {
+        return "folder";
+    }
+
+    if (extra.length > 0) {
+        return undefined;
+    }
+
+    if (arg === "--orphans") {
+        return "orphans";
+    }
+
+    return /^\d+$/.test(arg) ? Number(arg) : undefined;
+}
+
+function poolsCommandOf(rest: string[]): LeewayCommand | undefined {
+    const [option, ...texts] = rest;
+
+    if (option === "set") {
+        return { kind: "pools set", texts };
+    }
+
+    if (option === undefined) {
+        return { kind: "pools" };
+    }
+
+    return option === "reset" && texts.length === 0 ? { kind: "pools reset" } : undefined;
+}
+
+function printVersion(): void {
+    const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+    process.stdout.write(`${version}\n`);
+}
+
+function printListing(asJson: boolean): void {
+    const pools = RangeRegistry.pools();
+    const listing = RangeListing.collect(RangeRegistry.livingEntries(), ListenerScan.listeners(), pools, () => ProcessTree.rows());
+
+    process.stdout.write(
+        asJson
+            ? `${JSON.stringify(listing, undefined, 4)}\n`
+            : RangeListing.render(listing, pools, ConfigFile.folderOf(process.cwd()), process.platform),
+    );
 }
 
 async function execWithPorts(found: FoundConfig, { mode, command }: ExecRequest): Promise<void> {
@@ -138,10 +249,10 @@ async function printEnvLines(found: FoundConfig, asExports: boolean): Promise<vo
     );
 }
 
-function killRange(arg: string | undefined): void {
+function killRange(scope: KillScope): void {
     const entries = RangeRegistry.livingEntries();
     const listeners = ListenerScan.listeners().filter(listener => listener.pid !== process.pid);
-    const plan = killPlan(entries, listeners, arg);
+    const plan = killPlan(entries, listeners, scope);
     const failures = ProcessTree.killTrees(RangeKill.visiblePids(plan), RangeKill.killsRuns(plan));
 
     process.stdout.write(RangeKill.render(plan, failures));
@@ -151,16 +262,16 @@ function killRange(arg: string | undefined): void {
     }
 }
 
-function killPlan(entries: RangeEntry[], listeners: PortListener[], arg: string | undefined): KillPlan {
-    if (arg === undefined) {
+function killPlan(entries: RangeEntry[], listeners: PortListener[], scope: KillScope): KillPlan {
+    if (scope === "folder") {
         return RangeKill.planOfFolder(entries, listeners, ConfigFile.find(process.cwd()).folder, process.platform);
     }
 
-    if (arg === "--orphans") {
+    if (scope === "orphans") {
         return RangeKill.planOfOrphans(entries, listeners, RangeRegistry.pools());
     }
 
-    return RangeKill.planOfPort(entries, listeners, Number(arg), () => RangeRegistry.pools());
+    return RangeKill.planOfPort(entries, listeners, scope, () => RangeRegistry.pools());
 }
 
 async function moveRange(found: FoundConfig): Promise<void> {
