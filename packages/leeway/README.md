@@ -397,12 +397,22 @@ Windows and `leeway pools set 25000-29999` in WSL.
     "hooks": {
         "SessionStart": [
             {
-                "hooks": [{ "type": "command", "command": "npx leeway env --export >> \"$CLAUDE_ENV_FILE\"" }]
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/leeway/dist/cli.mjs\" env --export > \"$CLAUDE_ENV_FILE\""
+                    }
+                ]
             }
         ]
     }
 }
 ```
+
+`$CLAUDE_PROJECT_DIR` is the folder the session starts in; if leeway is installed in another folder, change the path to match. Keep `>`:
+the hook fires again on every resume and compact, and `>>` would grow the file each time. If another SessionStart hook with a `matcher`
+also writes `$CLAUDE_ENV_FILE`, list it after this one, or `>` can overwrite its variables on resume. In a worktree without its
+dependencies the hook fails: install them, then resume the session.
 
 **Other agents** (Codex, Gemini CLI, Cursor, Copilot, Aider, ...): tell them in `AGENTS.md` to start servers with
 `leeway <command>`. Where the agent sets a marker, turning on the agent guard catches the times it forgets.
