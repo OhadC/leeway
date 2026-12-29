@@ -7,10 +7,13 @@ export type ListedRange = Omit<RangeEntry, "ports"> & {
     ports: ListedPort[];
 };
 
-export type Listing = {
+export type FolderListing = {
     ranges: ListedRange[];
-    orphans: PortListener[];
     commands: Record<string, string>;
+};
+
+export type Listing = FolderListing & {
+    orphans: PortListener[];
 };
 
 type ListedPort = {
@@ -23,29 +26,17 @@ export class RangeListing {
     private static readonly SHORT_COMMAND_LENGTH = 60;
 
     static collect(entries: RangeEntry[], listeners: PortListener[], pools: Pool[], readProcessRows: () => ProcessRow[]): Listing {
-        const ranges = [...entries]
-            .sort((left, right) => left.start - right.start)
-            .map(entry => ({
-                folder: entry.folder,
-                start: entry.start,
-                end: entry.end,
-                ports: Object.entries(entry.ports)
-                    .sort(([, left], [, right]) => left - right)
-                    .map(([name, port]) => ({
-                        name,
-                        port,
-                        pids: listeners.filter(listener => listener.port === port).map(listener => listener.pid),
-                    })),
-            }));
+        const ranges = [...entries].sort((left, right) => left.start - right.start).map(entry => listedRange(entry, listeners));
         const orphans = RangeListing.orphans(entries, listeners, pools);
-        const listedPids = [...ranges.flatMap(range => range.ports.flatMap(listed => listed.pids)), ...orphans.map(orphan => orphan.pid)];
-        const visiblePids = new Set(listedPids.filter(pid => pid !== null));
-        const processRows = visiblePids.size > 0 ? readProcessRows() : [];
-        const commands = Object.fromEntries(
-            processRows.filter(row => visiblePids.has(row.pid) && row.commandLine !== "").map(row => [String(row.pid), row.commandLine]),
-        );
+        const commands = commandsOf([...pidsIn(ranges), ...orphans.map(orphan => orphan.pid)], readProcessRows);
 
         return { ranges, orphans, commands };
+    }
+
+    static collectFolder(entry: RangeEntry | undefined, listeners: PortListener[], readProcessRows: () => ProcessRow[]): FolderListing {
+        const ranges = entry ? [listedRange(entry, listeners)] : [];
+
+        return { ranges, commands: commandsOf(pidsIn(ranges), readProcessRows) };
     }
 
     static orphans(entries: RangeEntry[], listeners: PortListener[], pools: Pool[]): PortListener[] {
@@ -77,6 +68,14 @@ export class RangeListing {
         return `${blocks.join("\n\n")}\n`;
     }
 
+    static renderFolder({ ranges, commands }: FolderListing, folder: string): string {
+        if (ranges.length === 0) {
+            return `leeway: no range is registered for ${folder} yet; leeway <command> or leeway env claims one\n`;
+        }
+
+        return ranges.map(range => `${RangeListing.renderRange(range, commands, false)}\n`).join("");
+    }
+
     static shortCommand(commandLine: string): string {
         const tokens = commandLine.match(/(?:"[^"]*"|[^\s"])+/g) ?? [];
         const short = tokens.map(token => token.replaceAll('"', "").split(/[\\/]/).at(-1)).join(" ");
@@ -93,6 +92,34 @@ export class RangeListing {
 
         return [header, ...rows].join("\n");
     }
+}
+
+function listedRange({ folder, start, end, ports }: RangeEntry, listeners: PortListener[]): ListedRange {
+    return {
+        folder,
+        start,
+        end,
+        ports: Object.entries(ports)
+            .sort(([, left], [, right]) => left - right)
+            .map(([name, port]) => ({
+                name,
+                port,
+                pids: listeners.filter(listener => listener.port === port).map(listener => listener.pid),
+            })),
+    };
+}
+
+function pidsIn(ranges: ListedRange[]): (number | null)[] {
+    return ranges.flatMap(range => range.ports.flatMap(listed => listed.pids));
+}
+
+function commandsOf(pids: (number | null)[], readProcessRows: () => ProcessRow[]): Record<string, string> {
+    const visiblePids = new Set(pids.filter(pid => pid !== null));
+    const processRows = visiblePids.size > 0 ? readProcessRows() : [];
+
+    return Object.fromEntries(
+        processRows.filter(row => visiblePids.has(row.pid) && row.commandLine !== "").map(row => [String(row.pid), row.commandLine]),
+    );
 }
 
 function listenerLines(prefix: string, pids: (number | null)[], commands: Record<string, string>): string[] {

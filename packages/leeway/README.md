@@ -104,7 +104,7 @@ shares both, so no two folders get the same ports.
 - Concurrent `leeway` runs never get the same range. A run that waits over 30 seconds for another fails, naming the lock file to delete
   if no `leeway` is running.
 
-Default ports never claim a range. Tools that need every range on the machine read [`leeway list --json`](#leeway-list---json).
+Default ports never claim a range. Tools that need every range on the machine read [`leeway list --all --json`](#leeway-list---all---json).
 
 ## In code: `devPorts`
 
@@ -272,16 +272,29 @@ pick the ports up. In PowerShell:
 leeway env | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "Env:$name" $value }
 ```
 
-### `leeway list [--json]`
+### `leeway list [--all] [--json]`
 
-Every registered range on the machine, from every repo, with the pid and short command listening on each port, followed by orphans:
-listeners in any of the machine's pools outside every range (for example a server left behind by a deleted worktree). The range of the
-folder you are in is marked `(this folder)`.
+This folder's range, with the pid and short command listening on each port:
+
+```text
+/home/me/app  21000-21001
+  PORT_WEB  21000  pid 4120  node vite.js
+  PORT_API  21001  -
+```
+
+It never claims: a folder without a range yet gets a line saying so. Without a `leeway.json` here or above, it fails.
+
+`--all` works from anywhere and shows every registered range on the machine, from every repo, followed by orphans: listeners in any of
+the machine's pools outside every range (for example a server left behind by a deleted worktree). The range of the folder you are in is
+marked `(this folder)`.
 
 ```text
 /home/me/app  21000-21001  (this folder)
   PORT_WEB  21000  pid 4120  node vite.js
   PORT_API  21001  -
+
+/home/me/other  21002-21002
+  PORT_DOCS  21002  -
 
 orphans (in a pool, outside every range)
   21007  pid 5532  node server.js --watch
@@ -291,7 +304,7 @@ The short command keeps the last path segment of each word, cut to 60 characters
 or two on Windows.
 
 `--json` prints the same as JSON, with full command lines by pid, for tools; read this rather than the registry, which may list deleted
-folders:
+folders. Without `--all` there is no `orphans` key, and `ranges` is empty when the folder has no range yet. `leeway list --all --json`:
 
 ```json
 {
@@ -304,6 +317,12 @@ folders:
                 { "name": "PORT_WEB", "port": 21000, "pids": [4120] },
                 { "name": "PORT_API", "port": 21001, "pids": [] }
             ]
+        },
+        {
+            "folder": "/home/me/other",
+            "start": 21002,
+            "end": 21002,
+            "ports": [{ "name": "PORT_DOCS", "port": 21002, "pids": [] }]
         }
     ],
     "orphans": [{ "port": 21007, "pid": 5532 }],
@@ -325,7 +344,7 @@ under `leeway` is killed with the nearest `leeway` run above it and that run's w
 kill` spares the run and itself: it kills the topmost process between the listener and them, watcher included. A listener that is
 itself above `leeway kill`, like a server that runs it, is left running and reported as failed, and the exit code is 1. A port in a
 pool outside every range is an orphan: `leeway kill <port>` kills just the listeners on that port, never their run. Ports outside every range and every pool are refused. `leeway kill --orphans` kills every orphan in every pool the same way,
-exactly the ones `leeway list` shows, and leaves living ranges alone.
+exactly the ones `leeway list --all` shows, and leaves living ranges alone.
 
 ### `leeway move`
 
@@ -380,7 +399,7 @@ $ leeway pools reset
 - `leeway pools reset` goes back to the default pool.
 - Neither moves any range. A range outside the new pools keeps holding its ports until its folder claims again, which moves it into a pool
   with the usual warning.
-- The pools are stored as `pools` in `~/.leeway/ranges.json`. A hand edit leeway can't read fails claims, `leeway list`, `leeway release`,
+- The pools are stored as `pools` in `~/.leeway/ranges.json`. A hand edit leeway can't read fails claims, `leeway list --all`, `leeway release`,
   printing the pools, and `leeway kill` with `--orphans` or a port outside every range, until you fix it, for example with `leeway pools set` or `leeway pools reset`.
 
 **WSL beside Windows**: each side has its own `~/.leeway/ranges.json`, while WSL forwards its ports to Windows `localhost`. Both

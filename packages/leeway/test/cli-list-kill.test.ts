@@ -21,22 +21,77 @@ afterEach(async () => {
 });
 
 describe("leeway list and kill", () => {
-    it("lists a server listening in the folder's range with its pid and command, marking this folder", async () => {
-        const { dir, home, ports } = claimedFolder();
+    it("lists only this folder's range, from a folder inside it, and the whole machine with --all", async () => {
+        const { dir, home, pool, ports } = claimedFolder();
+        const { dir: other } = LeewayCli.folder();
+        const inside = path.join(dir, "src");
+        fs.mkdirSync(inside);
+        LeewayCli.run(["env"], other, home);
         const server = await startServer(ports.PORT_WEB);
+        const orphan = await startServer(pool.end);
 
-        const result = LeewayCli.run(["list"], dir, home);
+        const listed = LeewayCli.run(["list"], inside, home);
+        const listedAll = LeewayCli.run(["list", "--all"], inside, home);
 
-        expect(result.status).toBe(0);
-        expect(result.stdout).toContain(`${shown(dir)}  ${ports.PORT_WEB}-${ports.PORT_API}  (this folder)\n`);
-        expect(result.stdout).toContain(`PORT_WEB  ${ports.PORT_WEB}  pid ${server.pid}  node`);
-        expect(result.stdout).toContain(`PORT_API  ${ports.PORT_API}  -`);
+        const range = `${shown(dir)}  ${ports.PORT_WEB}-${ports.PORT_API}`;
+        const [heading, web, api, ...rest] = listed.stdout.split("\n");
+
+        expect([listed.status, listedAll.status]).toEqual([0, 0]);
+        expect(heading).toBe(range);
+        expect(web).toMatch(new RegExp(`^  PORT_WEB  ${ports.PORT_WEB}  pid ${server.pid}  node`));
+        expect(api).toBe(`  PORT_API  ${ports.PORT_API}  -`);
+        expect(rest).toEqual([""]);
+        expect(listedAll.stdout).toContain([`${range}  (this folder)`, web, api, "", `${shown(other)}  `].join("\n"));
+        expect(listedAll.stdout).toMatch(
+            new RegExp(`\\n\\norphans \\(in a pool, outside every range\\)\\n  ${pool.end}  pid ${orphan.pid}  node.*\\n$`),
+        );
     }, 60_000);
 
-    it("lists with nothing marked outside every configured folder", () => {
-        const { dir, home, ports } = claimedFolder();
+    it("says this folder has no range yet, without claiming one or needing the scan tools", () => {
+        const { dir, home } = LeewayCli.folder();
+        LeewayCli.run(["env"], LeewayCli.folder().dir, home);
+        const claimedBefore = LeewayCli.claimedFolders(home);
+        const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
+        const emptyPath = { [pathName]: LeewayCli.temporaryDir("leeway-path-") };
+
+        const listed = LeewayCli.run(["list"], dir, home, emptyPath);
+        const asJson = LeewayCli.run(["list", "--json"], dir, home, emptyPath);
+
+        expect(listed.status).toBe(0);
+        expect(listed.stdout).toBe(`leeway: no range is registered for ${dir} yet; leeway <command> or leeway env claims one\n`);
+        expect(asJson.status).toBe(0);
+        expect(JSON.parse(asJson.stdout)).toEqual({ ranges: [], commands: {} });
+        expect(LeewayCli.claimedFolders(home)).toEqual(claimedBefore);
+    }, 60_000);
+
+    it("fails outside every configured folder, naming leeway list --all", () => {
+        const { home } = claimedFolder();
 
         const result = LeewayCli.run(["list"], home, home);
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toMatch(/^leeway: no leeway\.json in .*; leeway list --all shows every range on the machine\n$/);
+    }, 60_000);
+
+    it("lists this folder's range while the pools are unreadable, which fails --all", () => {
+        const { dir, home, ports } = claimedFolder();
+        const registryPath = RangeRegistry.defaultPath(home);
+        fs.writeFileSync(registryPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(registryPath, "utf8")), pools: "41000-41999" }));
+
+        const listed = LeewayCli.run(["list"], dir, home);
+        const listedAll = LeewayCli.run(["list", "--all"], dir, home);
+
+        expect(listed.status).toBe(0);
+        expect(listed.stdout).toContain(`${shown(dir)}  ${ports.PORT_WEB}-${ports.PORT_API}\n`);
+        expect(listedAll.status).toBe(1);
+        expect(listedAll.stderr).toMatch(/^leeway: the pools in .*; fix it/);
+    }, 60_000);
+
+    it("lists the machine with nothing marked outside every configured folder", () => {
+        const { dir, home, ports } = claimedFolder();
+
+        const result = LeewayCli.run(["list", "--all"], home, home);
 
         expect(result.status).toBe(0);
         expect(result.stdout).toBe(
@@ -54,24 +109,32 @@ describe("leeway list and kill", () => {
         expect(JSON.parse(result.stdout).commands[String(server.pid)]).toMatch(new RegExp(`node.*createServer.* ${ports.PORT_WEB}$`, "i"));
     }, 60_000);
 
-    it("lists every range as JSON with --json", async () => {
-        const { dir, home, ports } = claimedFolder();
+    it("lists this folder's range as JSON without orphans, and the whole machine with --all in either order", async () => {
+        const { dir, home, pool, ports } = claimedFolder();
+        const { dir: other } = LeewayCli.folder();
+        LeewayCli.run(["env"], other, home);
         const server = await startServer(ports.PORT_WEB);
+        const orphan = await startServer(pool.end);
 
-        const result = LeewayCli.run(["list", "--json"], dir, home);
+        const listed = JSON.parse(LeewayCli.run(["list", "--json"], dir, home).stdout);
+        const allFirst = JSON.parse(LeewayCli.run(["list", "--all", "--json"], dir, home).stdout);
+        const jsonFirst = JSON.parse(LeewayCli.run(["list", "--json", "--all"], dir, home).stdout);
 
-        expect(result.status).toBe(0);
-        expect(JSON.parse(result.stdout).ranges).toEqual([
-            {
-                folder: shown(dir),
-                start: ports.PORT_WEB,
-                end: ports.PORT_API,
-                ports: [
-                    { name: "PORT_WEB", port: ports.PORT_WEB, pids: [server.pid] },
-                    { name: "PORT_API", port: ports.PORT_API, pids: [] },
-                ],
-            },
-        ]);
+        const range = {
+            folder: shown(dir),
+            start: ports.PORT_WEB,
+            end: ports.PORT_API,
+            ports: [
+                { name: "PORT_WEB", port: ports.PORT_WEB, pids: [server.pid] },
+                { name: "PORT_API", port: ports.PORT_API, pids: [] },
+            ],
+        };
+
+        expect(listed).toEqual({ ranges: [range], commands: { [String(server.pid)]: expect.stringContaining("createServer") } });
+        expect(allFirst.ranges).toEqual([range, expect.objectContaining({ folder: shown(other) })]);
+        expect(allFirst.orphans).toEqual([{ port: pool.end, pid: orphan.pid }]);
+        expect(Object.keys(allFirst.commands).sort()).toEqual([String(server.pid), String(orphan.pid)].sort());
+        expect(jsonFirst).toEqual(allFirst);
     }, 60_000);
 
     it("kills what listens in the current folder's range", async () => {
@@ -149,7 +212,7 @@ describe("leeway list and kill", () => {
         const server = await startServer(orphanPort);
 
         LeewayCli.run(["pools", "set", `${orphanPort}-${orphanPort}`], dir, home);
-        const listed = LeewayCli.run(["list"], dir, home);
+        const listed = LeewayCli.run(["list", "--all"], dir, home);
         const killed = LeewayCli.run(["kill", String(orphanPort)], dir, home);
 
         expect(listed.stdout).toMatch(
@@ -259,13 +322,13 @@ describe("leeway list and kill", () => {
 });
 
 describe("leeway release", () => {
-    it("releases this folder's range, so leeway list no longer shows it and the next claim takes the ports again", () => {
+    it("releases this folder's range, so leeway list --all no longer shows it and the next claim takes the ports again", () => {
         const { dir, home, ports } = claimedFolder();
         const other = LeewayCli.folder().dir;
         LeewayCli.run(["env", "--export"], other, home);
 
         const result = LeewayCli.run(["release"], dir, home);
-        const listed = LeewayCli.run(["list", "--json"], dir, home);
+        const listed = LeewayCli.run(["list", "--all", "--json"], dir, home);
         const reclaimed = LeewayCli.exportedPorts(LeewayCli.run(["env", "--export"], LeewayCli.folder().dir, home).stdout);
 
         expect(result.status).toBe(0);
@@ -301,7 +364,7 @@ describe("leeway release", () => {
         const server = await startServer(ports.PORT_WEB);
 
         const result = LeewayCli.run(["release"], dir, home);
-        const listed = LeewayCli.run(["list", "--json"], dir, home);
+        const listed = LeewayCli.run(["list", "--all", "--json"], dir, home);
 
         expect(result.stdout).toBe(
             `leeway: released ${ports.PORT_WEB}-${ports.PORT_API} for ${shown(dir)}\n` +

@@ -524,6 +524,9 @@ describe("leeway errors", () => {
             ["env", "--json"],
             ["env", "--export", "now"],
             ["list", "all"],
+            ["list", "--orphans"],
+            ["list", "--all", "--all"],
+            ["list", "--json", "--all", "--json"],
             ["kill", "web"],
             ["pools", "clear"],
             ["pools", "reset", "now"],
@@ -536,7 +539,7 @@ describe("leeway errors", () => {
             expect(result.status).toBe(1);
             expect(result.stderr).toMatch(/^usage: leeway \[--default \| --inherit\]/);
         });
-    });
+    }, 60_000);
 
     it("prints the usage on stdout for --help and -h, and the version for --version, without claiming", () => {
         const { dir, home } = temporaryFolder();
