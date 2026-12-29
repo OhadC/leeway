@@ -120,8 +120,8 @@ not just package scripts. Other agents are
 told to run `leeway <command>`. Codex has no reliable marker, and Copilot and Aider document none, so for them the guard
 can't fire.
 
-**Listing and killing scan the OS.** `leeway list` shows every range from every repo with the pid on each port, plus orphans: listeners in any pool
-outside every living range. A registry-only listing can't tell a running server from a dead registration, which is most of the question.
+**Listing and killing scan the OS.** `leeway list` shows this folder's range with the pid on each port, and
+`leeway list --all` every range from every repo, plus orphans: listeners in any pool outside every living range. A registry-only listing can't tell a running server from a dead registration, which is most of the question.
 `leeway kill [<port> | --orphans]` kills the listeners in this folder's range or in the range holding the port, or, for an orphan port in
 any pool, just the listeners on it, and with `--orphans` every orphan's listeners that way; a port outside every range and every pool is refused. In a range, a listener started under `leeway` is killed with the nearest `leeway` run
 above it and that run's tree, found by walking parent pids in a fresh process table and recognising the run by its command line
@@ -132,7 +132,7 @@ is spared: it can be a moved range's old server under a run that also serves the
 its own ancestors, so a listener above it is killed like any other. Recording each run's pid in the registry was
 rejected: it puts lock contention on every run, leaves stale pids after a hard kill, and a reused pid would kill an unrelated tree; the live
 table has none of that. On Windows a parent pid is ignored when that process started after its child, since Windows reuses the pids of
-exited parents. `leeway list --json` prints the listing for tools, so they never parse the registry or filter out its deleted folders. The
+exited parents. `leeway list --all --json` prints the listing for tools, so they never parse the registry or filter out its deleted folders. The
 scan uses `netstat -ano` on Windows, `ss` on Linux and `lsof` on macOS, behind an injected command runner so parsing is tested on any OS.
 On Windows a TCP row whose foreign port is 0 is a listener, so the localized state column is never read; PowerShell's
 `Get-NetTCPConnection` was rejected for taking seconds to start.

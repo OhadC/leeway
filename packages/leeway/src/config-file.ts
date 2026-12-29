@@ -28,12 +28,14 @@ export class ConfigFile {
         const folder = ConfigFile.folderOf(from);
 
         if (!folder) {
-            throw new Error(
-                `leeway: no ${ConfigFile.NAME} in ${path.resolve(from)} or any folder above it; create one: { "ports": { "PORT_WEB": { "port": 5173 } } }`,
-            );
+            throw new Error(ConfigFile.missingMessage(from));
         }
 
         return { folder, config: ConfigFile.read(path.join(folder, ConfigFile.NAME)) };
+    }
+
+    static missingMessage(from: string): string {
+        return `leeway: no ${ConfigFile.NAME} in ${path.resolve(from)} or any folder above it; create one: { "ports": { "PORT_WEB": { "port": 5173 } } }`;
     }
 
     static folderOf(from: string): string | undefined {

@@ -10,7 +10,7 @@ import { type Pool, Pools } from "./registry/pools.ts";
 import { ProcessTree } from "./os/process-tree.ts";
 import { PortHolders } from "./cli/port-holders.ts";
 import { type KillPlan, RangeKill } from "./cli/range-kill.ts";
-import { RangeListing } from "./cli/range-listing.ts";
+import { type FolderListing, RangeListing } from "./cli/range-listing.ts";
 import { type RangeClaim, type RangeEntry, RangeRegistry } from "./registry/range-registry.ts";
 import { RunWithPorts } from "./os/run-with-ports.ts";
 
@@ -18,7 +18,8 @@ const USAGE = [
     "usage: leeway [--default | --inherit] [--] <command>   run <command> with this folder's range as env vars; {{NAME}} in <command> becomes its port, {{LEEWAY_ENV}} every port as JSON",
     "                                                       --default: the default ports; --inherit: the ports in the environment, else the default ports",
     "       leeway env [--export]                           claim this folder's range and print it as dotenv lines, or export lines",
-    "       leeway list [--json]                            show every range, the pids listening in it, and orphan listeners in the pools",
+    "       leeway list [--all] [--json]                    show this folder's range and the pids listening in it",
+    "                                                       --all: every range on the machine, and orphan listeners in the pools",
     "       leeway kill [<port> | --orphans]                kill what listens in this folder's range, or in the range holding <port>, or on an orphan <port>",
     "                                                       --orphans: every orphan in the pools",
     "       leeway move                                     claim this folder a new range sharing no port with its current one, for when something else holds one of its ports",
@@ -32,13 +33,15 @@ type LeewayCommand =
     | { kind: "version" }
     | { kind: "exec"; request: ExecRequest }
     | { kind: "env"; asExports: boolean }
-    | { kind: "list"; asJson: boolean }
+    | { kind: "list"; scope: ListScope; asJson: boolean }
     | { kind: "kill"; scope: KillScope }
     | { kind: "move" }
     | { kind: "release"; folder: string | undefined }
     | { kind: "pools" }
     | { kind: "pools set"; texts: string[] }
     | { kind: "pools reset" };
+
+type ListScope = "folder" | "machine";
 
 type KillScope = "folder" | "orphans" | number;
 
@@ -63,7 +66,7 @@ async function runLeeway(): Promise<void> {
             await printEnvLines(ConfigFile.find(process.cwd()), command.asExports);
             break;
         case "list":
-            printListing(command.asJson);
+            process.stdout.write(command.scope === "machine" ? machineListing(command.asJson) : folderListing(command.asJson));
             break;
         case "kill":
             killRange(command.scope);
@@ -98,14 +101,14 @@ function commandOf(args: string[]): LeewayCommand | undefined {
         case "--version":
             return { kind: "version" };
         case "env": {
-            const asExports = flagOf(rest, "--export");
+            const flags = flagsOf(rest, ["--export"]);
 
-            return asExports === undefined ? undefined : { kind: "env", asExports };
+            return flags && { kind: "env", asExports: flags.has("--export") };
         }
         case "list": {
-            const asJson = flagOf(rest, "--json");
+            const flags = flagsOf(rest, ["--all", "--json"]);
 
-            return asJson === undefined ? undefined : { kind: "list", asJson };
+            return flags && { kind: "list", scope: flags.has("--all") ? "machine" : "folder", asJson: flags.has("--json") };
         }
         case "kill": {
             const scope = killScopeOf(rest);
@@ -126,12 +129,11 @@ function commandOf(args: string[]): LeewayCommand | undefined {
     }
 }
 
-function flagOf(rest: string[], flag: string): boolean | undefined {
-    if (rest.length === 0) {
-        return false;
-    }
+function flagsOf(rest: string[], known: string[]): Set<string> | undefined {
+    const flags = new Set(rest);
+    const isRepeated = flags.size < rest.length;
 
-    return rest.length === 1 && rest[0] === flag ? true : undefined;
+    return isRepeated || rest.some(arg => !known.includes(arg)) ? undefined : flags;
 }
 
 function killScopeOf(rest: string[]): KillScope | undefined {
@@ -172,15 +174,29 @@ function printVersion(): void {
     process.stdout.write(`${version}\n`);
 }
 
-function printListing(asJson: boolean): void {
+function folderListing(asJson: boolean): string {
+    const folder = ConfigFile.folderOf(process.cwd());
+
+    if (!folder) {
+        failWith(`${ConfigFile.missingMessage(process.cwd())}; leeway list --all shows every range on the machine`);
+    }
+
+    const entry = RangeRegistry.entryOfFolder(RangeRegistry.livingEntries(), folder, process.platform);
+    const listeners = entry ? ListenerScan.listeners() : [];
+    const listing = RangeListing.collectFolder(entry, listeners, () => ProcessTree.rows());
+
+    return asJson ? jsonText(listing) : RangeListing.renderFolder(listing, folder);
+}
+
+function machineListing(asJson: boolean): string {
     const pools = RangeRegistry.pools();
     const listing = RangeListing.collect(RangeRegistry.livingEntries(), ListenerScan.listeners(), pools, () => ProcessTree.rows());
 
-    process.stdout.write(
-        asJson
-            ? `${JSON.stringify(listing, undefined, 4)}\n`
-            : RangeListing.render(listing, pools, ConfigFile.folderOf(process.cwd()), process.platform),
-    );
+    return asJson ? jsonText(listing) : RangeListing.render(listing, pools, ConfigFile.folderOf(process.cwd()), process.platform);
+}
+
+function jsonText(listing: FolderListing): string {
+    return `${JSON.stringify(listing, undefined, 4)}\n`;
 }
 
 async function execWithPorts(found: FoundConfig, { mode, command }: ExecRequest): Promise<void> {

@@ -81,7 +81,8 @@ export default defineConfig({ plugins: [leeway({ config, port: "PORT_WEB" })] })
 - **Default ports still work**: `leeway --default vite` runs on the ports in `leeway.json`, and code reading `devPorts` outside `leeway` gets
   them too.
 - **Placeholders**: `leeway curl http://localhost:{{PORT_API}}` puts the port in the command.
-- **Cleanup**: `leeway list` shows every range on the machine with what is listening, plus orphans left by deleted worktrees.
+- **Cleanup**: `leeway list` shows this folder's range with what is listening, and `leeway list --all` every range on the machine, plus
+  orphans left by deleted worktrees.
   `leeway kill` stops a folder's servers, including the watcher that would restart them, and `leeway kill --orphans` kills every orphan.
   `leeway release` gives a folder's range back to the pools.
 - **Agents**: `leeway env --export` in a Claude Code SessionStart hook gives every agent session its range up front. The opt-in agent

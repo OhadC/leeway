@@ -22,7 +22,7 @@ marks them `pinned` in its table. The vite plugin's `port` and `preview` may nam
 catalogue alone, the registry never records them, the port test never binds them, the agent guard reads only the catalogue, and `list` and
 `kill` never reach them, since they sit outside every range.
 
-**Refused inside a pool.** A claim fails when a pinned port lies inside one of the machine's pools: there, every repo's `list` would show
+**Refused inside a pool.** A claim fails when a pinned port lies inside one of the machine's pools: there, `list --all` would show
 its listener as an orphan, `kill --orphans` would kill it, and another folder could claim it while it is down. `--default` reads no pools
 and doesn't check.
 
