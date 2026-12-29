@@ -232,9 +232,9 @@ function holdersHint({ inUse }: RangeClaim): string {
     }
 
     try {
-        return PortHolders.hint(inUse, ListenerScan.listeners(), ProcessTree.rows());
+        return PortHolders.hint(inUse, ListenerScan.listeners());
     } catch {
-        return PortHolders.hint(inUse, [], []);
+        return PortHolders.hint(inUse, []);
     }
 }
 
