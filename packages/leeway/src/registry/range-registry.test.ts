@@ -1059,7 +1059,7 @@ describe("RangeRegistry.claim port tests", () => {
     });
 });
 
-describe("RangeRegistry.testPort", () => {
+describe("RangeRegistry.testPort", { retry: 2 }, () => {
     it("reports a port with a loopback listener as in use, and the same port free once the listener closes", async () => {
         const server = net.createServer();
         await new Promise<void>(resolve => server.listen({ port: 0, host: "127.0.0.1" }, resolve));

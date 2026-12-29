@@ -145,7 +145,7 @@ describe("leeway list and kill", () => {
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain(`pid ${server.pid}  PORT_WEB ${ports.PORT_WEB}  killed`);
-        expect(await Listeners.accepts(ports.PORT_WEB)).toBe(false);
+        await expect.poll(() => Listeners.accepts(ports.PORT_WEB)).toBe(false);
     }, 60_000);
 
     it("kills the leeway run above a listener, so a watcher can't restart it", async () => {
@@ -203,7 +203,7 @@ describe("leeway list and kill", () => {
 
         expect(result.status).toBe(0);
         expect(result.stdout).toBe(`leeway: orphan port ${orphanPort}\n  pid ${server.pid}  ${orphanPort}  killed\n`);
-        expect(await Listeners.accepts(orphanPort)).toBe(false);
+        await expect.poll(() => Listeners.accepts(orphanPort)).toBe(false);
     }, 60_000);
 
     it("lists and kills an orphan listening in a pool the machine's owner set", async () => {
@@ -219,7 +219,7 @@ describe("leeway list and kill", () => {
             new RegExp(`^orphans \\(in a pool, outside every range\\)\\n  ${orphanPort}  pid ${server.pid}  node.*\\n$`),
         );
         expect(killed.stdout).toBe(`leeway: orphan port ${orphanPort}\n  pid ${server.pid}  ${orphanPort}  killed\n`);
-        expect(await Listeners.accepts(orphanPort)).toBe(false);
+        await expect.poll(() => Listeners.accepts(orphanPort)).toBe(false);
     }, 60_000);
 
     it("kills only the listener on an orphan port, leaving the leeway run above it", async () => {
@@ -259,8 +259,8 @@ describe("leeway list and kill", () => {
         expect(kills.sort()).toEqual(
             [`  pid ${firstOrphan.pid}  ${firstOrphanPort}  killed`, `  pid ${secondOrphan.pid}  ${secondOrphanPort}  killed`].sort(),
         );
-        expect(await Listeners.accepts(firstOrphanPort)).toBe(false);
-        expect(await Listeners.accepts(secondOrphanPort)).toBe(false);
+        await expect.poll(() => Listeners.accepts(firstOrphanPort)).toBe(false);
+        await expect.poll(() => Listeners.accepts(secondOrphanPort)).toBe(false);
         expect(await Listeners.accepts(rangePort)).toBe(true);
         expect(inRange.exitCode).toBeNull();
     }, 60_000);
@@ -313,7 +313,7 @@ describe("leeway list and kill", () => {
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain(`pid ${server.pid}  PORT_WEB ${ports.PORT_WEB}  killed`);
-        expect(await Listeners.accepts(ports.PORT_WEB)).toBe(false);
+        await expect.poll(() => Listeners.accepts(ports.PORT_WEB)).toBe(false);
     }, 60_000);
 
     it("kills the range holding a given port while the pools are unreadable, and refuses an orphan port", () => {
@@ -432,7 +432,7 @@ describe("leeway move", () => {
             ),
         );
         expect(killed.status).toBe(0);
-        expect(await Listeners.accepts(ports.PORT_WEB)).toBe(false);
+        await expect.poll(() => Listeners.accepts(ports.PORT_WEB)).toBe(false);
     }, 60_000);
 
     it("names nothing when nothing listens on the old range", () => {
