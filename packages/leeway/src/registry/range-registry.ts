@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { ConfigFile } from "../config-file.ts";
 import { JsonValue } from "../json-value.ts";
 import { type Pool, Pools } from "./pools.ts";
 
@@ -29,7 +30,7 @@ export type ClaimRangeOptions = {
     pinned?: Record<string, number>;
     move?: boolean;
     platform: NodeJS.Platform;
-    pathExists: (candidate: string) => boolean;
+    holdsConfig: (folder: string) => boolean;
     testPort: (port: number) => Promise<PortBindState>;
     now: () => number;
 };
@@ -146,9 +147,9 @@ export class RangeRegistry {
 
     static livingEntries(
         registryPath = RangeRegistry.defaultPath(os.homedir()),
-        pathExists: (candidate: string) => boolean = fs.existsSync,
+        holdsConfig: (folder: string) => boolean = ConfigFile.isIn,
     ): RangeEntry[] {
-        return RangeRegistry.entriesOf(RangeRegistry.read(registryPath).folders).filter(entry => pathExists(entry.folder));
+        return RangeRegistry.entriesOf(RangeRegistry.read(registryPath).folders).filter(entry => holdsConfig(entry.folder));
     }
 
     static entryOfFolder(entries: RangeEntry[], folder: string, platform: NodeJS.Platform): RangeEntry | undefined {
@@ -172,7 +173,7 @@ export class RangeRegistry {
     }
 
     private static async planClaim(
-        { registryPath, folder: folderPath, names, pinned = {}, move = false, platform, pathExists, testPort }: ClaimRangeOptions,
+        { registryPath, folder: folderPath, names, pinned = {}, move = false, platform, holdsConfig, testPort }: ClaimRangeOptions,
         registry: ParsedRegistry,
     ): Promise<{ registry: ParsedRegistry; claim: RangeClaim }> {
         const portStates = new Map<number, PortBindState>();
@@ -194,7 +195,7 @@ export class RangeRegistry {
         const others = registry.folders.filter(entry => !isOwn(entry));
         const keepable = move ? undefined : current;
         const kept = keepable && (await RangeRegistry.keep(keepable, names, RangeRegistry.readableRanges(others), pools, testPortOnce));
-        const living = kept ? others : others.filter(({ key }) => pathExists(key));
+        const living = kept ? others : others.filter(({ key }) => holdsConfig(key));
         const occupied = [...RangeRegistry.readableRanges(living), ...(move && current ? [current] : [])];
         const range = kept ?? (await RangeRegistry.place(keepable, occupied, names, pools, testPortOnce));
 

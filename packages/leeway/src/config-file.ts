@@ -41,7 +41,7 @@ export class ConfigFile {
     static folderOf(from: string): string | undefined {
         let current = path.resolve(from);
 
-        while (!fs.existsSync(path.join(current, ConfigFile.NAME))) {
+        while (!ConfigFile.isIn(current)) {
             if (current === path.dirname(current)) {
                 return undefined;
             }
@@ -50,6 +50,10 @@ export class ConfigFile {
         }
 
         return current;
+    }
+
+    static isIn(folder: string): boolean {
+        return fs.existsSync(path.join(folder, ConfigFile.NAME));
     }
 
     private static read(file: string): LeewayConfig {

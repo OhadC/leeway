@@ -70,7 +70,7 @@ Dropping a folder's range from the registry, so its ports go back to the pools.
 _Avoid_: unclaim, deallocate
 
 **Living range**:
-A range whose folder still exists. Ranges of deleted folders stop counting and are dropped the next time a claim has to place a range.
+A range whose folder still holds a config. Any other range stops counting and is dropped the next time a claim has to place a range.
 _Avoid_: active, valid, stale
 
 ### Running

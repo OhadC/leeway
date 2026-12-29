@@ -99,8 +99,9 @@ shares both, so no two folders get the same ports.
     leeway: 21001 (PORT_API) is in use by pid 4412; if it's this folder's, leeway kill; if not, leeway move
     ```
 
-- A deleted folder's range is freed by a later claim that needs room; `leeway release` frees a range right away, whether or not its
-  folder still exists.
+- A folder without a `leeway.json` holds no range, whether it was deleted, emptied down to `node_modules`, or switched to a branch that
+  has none. Its running servers count as orphans, and a later claim that needs room can take its ports. `leeway release` frees a range
+  right away, whether or not its folder still exists.
 - Concurrent `leeway` runs never get the same range. A run that waits over 30 seconds for another fails, naming the lock file to delete
   if no `leeway` is running.
 
@@ -284,7 +285,7 @@ This folder's range, with the pid and short command listening on each port:
 
 It never claims: a folder without a range yet gets a line saying so. Without a `leeway.json` here or above, it fails.
 
-`--all` works from anywhere and shows every registered range on the machine, from every repo, followed by orphans: listeners in any of
+`--all` works from anywhere and shows every living range on the machine, from every repo, followed by orphans: listeners in any of
 the machine's pools outside every range (for example a server left behind by a deleted worktree). The range of the folder you are in is
 marked `(this folder)`.
 
@@ -303,8 +304,9 @@ orphans (in a pool, outside every range)
 The short command keeps the last path segment of each word, cut to 60 characters. Listing reads the process table, which takes a second
 or two on Windows.
 
-`--json` prints the same as JSON, with full command lines by pid, for tools; read this rather than the registry, which may list deleted
-folders. Without `--all` there is no `orphans` key, and `ranges` is empty when the folder has no range yet. `leeway list --all --json`:
+`--json` prints the same as JSON, with full command lines by pid, for tools; read this rather than the registry, which may list
+folders that no longer hold a range. Without `--all` there is no `orphans` key, and `ranges` is empty when the folder has no range yet.
+`leeway list --all --json`:
 
 ```json
 {
