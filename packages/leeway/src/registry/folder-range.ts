@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import os from "node:os";
 import { ConfigFile, type FoundConfig } from "../config-file.ts";
 import { devPorts, type LeewayConfig, type LeewayEnv } from "../dev-ports.ts";
@@ -62,7 +61,7 @@ export class FolderRange {
             pinned: FolderRange.pinnedPorts(config),
             move,
             platform: process.platform,
-            pathExists: fs.existsSync,
+            holdsConfig: ConfigFile.isIn,
             testPort: RangeRegistry.testPort,
             now: Date.now,
         });

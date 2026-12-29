@@ -51,7 +51,7 @@ and killed, but its folder's next claim moves it into a pool, with the usual war
 pool ([0002](0002-forward-compatible-registry.md)).
 
 **Claiming.** Under a lock, a claim keeps the folder's range when it sits inside one pool, overlaps no other stored range and its ports
-pass the port test, without checking which folders still exist. Otherwise it drops entries whose folder is gone, tries the folder's
+pass the port test, without checking which ranges are living. Otherwise it drops entries whose folder holds no `leeway.json`, tries the folder's
 current start first, so a grown catalogue stays put when the next ports are free, then each pool's gaps from low to high, pools in the
 order they were set. It takes the first candidate that sits inside one pool, overlaps no living entry and whose ports all pass the port
 test. When none fits, the claim fails naming every pool. Inside the range, a port name keeps its previous port when that port is still
@@ -59,6 +59,11 @@ inside the range and no earlier port name in the catalogue kept it; the other po
 catalogue order. So adding, reordering or renaming port names moves no port, and a moved range that overlaps its old one keeps what it
 can. When the range moves, the CLI warns on stderr; when it stays put but a port name's port changes, the CLI warns naming that port name.
 `leeway release` drops a folder's range from the registry right away, whether or not the folder still exists.
+
+**Living ranges.** A range is living while its folder holds a `leeway.json`; the folder existing is not enough, because
+`git worktree remove` on Windows often leaves the folder behind with only `node_modules` or build output, which would hold its ports for
+good and hide its servers from the orphans. The cost is that a checkout switched to a branch without `leeway.json` loses its range once
+another folder has to place one, and its running servers count as orphans meanwhile.
 
 **Port test.** It binds `127.0.0.1`, `::1`, `0.0.0.0` and `::`, because on Windows a wildcard bind succeeds while something listens on a
 loopback address (vite on `::1`). A missing address family is skipped. The result is free, in-use or unavailable (reserved, access
@@ -132,7 +137,7 @@ is spared: it can be a moved range's old server under a run that also serves the
 its own ancestors, so a listener above it is killed like any other. Recording each run's pid in the registry was
 rejected: it puts lock contention on every run, leaves stale pids after a hard kill, and a reused pid would kill an unrelated tree; the live
 table has none of that. On Windows a parent pid is ignored when that process started after its child, since Windows reuses the pids of
-exited parents. `leeway list --all --json` prints the listing for tools, so they never parse the registry or filter out its deleted folders. The
+exited parents. `leeway list --all --json` prints the listing for tools, so they never parse the registry or filter it down to living ranges. The
 scan uses `netstat -ano` on Windows, `ss` on Linux and `lsof` on macOS, behind an injected command runner so parsing is tested on any OS.
 On Windows a TCP row whose foreign port is 0 is a listener, so the localized state column is never read; PowerShell's
 `Get-NetTCPConnection` was rejected for taking seconds to start.

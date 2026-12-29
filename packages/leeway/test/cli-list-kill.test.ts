@@ -265,6 +265,25 @@ describe("leeway list and kill", () => {
         expect(inRange.exitCode).toBeNull();
     }, 60_000);
 
+    it("treats a folder that lost its leeway.json as holding no range: its listener is an orphan and the next claim takes its ports", async () => {
+        const { dir, home, ports } = claimedFolder();
+        LeewayCli.run(["pools", "set", `${ports.PORT_WEB}-${ports.PORT_API}`], dir, home);
+        const server = await startServer(ports.PORT_WEB);
+        fs.mkdirSync(path.join(dir, "node_modules"));
+        fs.rmSync(path.join(dir, "leeway.json"));
+
+        const listed = JSON.parse(LeewayCli.run(["list", "--all", "--json"], home, home).stdout);
+        const killed = LeewayCli.run(["kill", "--orphans"], home, home);
+        const next = LeewayCli.folder().dir;
+        const claimed = LeewayCli.exportedPorts(LeewayCli.run(["env", "--export"], next, home).stdout);
+
+        expect(listed.ranges).toEqual([]);
+        expect(listed.orphans).toEqual([{ port: ports.PORT_WEB, pid: server.pid }]);
+        expect(killed.stdout).toContain(`pid ${server.pid}  ${ports.PORT_WEB}  killed`);
+        expect(claimed).toEqual(ports);
+        expect(LeewayCli.claimedFolders(home)).toEqual([shown(next)]);
+    }, 60_000);
+
     it("says so when there are no orphans, naming the pools", async () => {
         const { dir, home } = LeewayCli.folder();
         const [port] = await freePorts(1);

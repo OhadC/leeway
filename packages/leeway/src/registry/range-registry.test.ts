@@ -40,12 +40,12 @@ describe("RangeRegistry.claim", () => {
         expect(Object.keys(readRegistry(registryPath).folders)).toEqual(["/other", "/repo"]);
     });
 
-    it("keeps a deleted folder's range in the registry when the claim keeps its own range", async () => {
+    it("keeps a range that is not living in the registry when the claim keeps its own range", async () => {
         const deleted = { start: 21000, end: 21000, ports: { PORT_X: 21000 } };
         const kept = { start: 21010, end: 21011, ports: { PORT_A: 21010, PORT_B: 21011 } };
         const registryPath = createRegistryPath({ version: 1, folders: { "/deleted": deleted, "/repo": kept } });
 
-        const { entry } = await claim(registryPath, "/repo", ["PORT_A", "PORT_B"], { pathExists: candidate => candidate !== "/deleted" });
+        const { entry } = await claim(registryPath, "/repo", ["PORT_A", "PORT_B"], { holdsConfig: candidate => candidate !== "/deleted" });
 
         expect(entry).toEqual({ folder: "/repo", ...kept });
         expect(readRegistry(registryPath).folders).toEqual({ "/deleted": deleted, "/repo": kept });
@@ -91,14 +91,14 @@ describe("RangeRegistry.claim", () => {
         ]);
     });
 
-    it("prunes a deleted folder and hands its range to the next claim that fits", async () => {
+    it("drops a range that is not living and hands its ports to the next claim that fits", async () => {
         const alive = { start: 21002, end: 21003, ports: { PORT_A: 21002, PORT_B: 21003 } };
         const registryPath = createRegistryPath({
             version: 1,
             folders: { "/deleted": { start: 21000, end: 21001, ports: { PORT_A: 21000, PORT_B: 21001 } }, "/alive": alive },
         });
 
-        const { entry } = await claim(registryPath, "/repo", ["PORT_A", "PORT_B"], { pathExists: candidate => candidate !== "/deleted" });
+        const { entry } = await claim(registryPath, "/repo", ["PORT_A", "PORT_B"], { holdsConfig: candidate => candidate !== "/deleted" });
 
         expect(entry).toEqual({ folder: "/repo", start: 21000, end: 21001, ports: { PORT_A: 21000, PORT_B: 21001 } });
         expect(readRegistry(registryPath).folders).toEqual({
@@ -965,7 +965,7 @@ describe("RangeRegistry.claim that changes nothing", () => {
         holdLockUnbreakably(registryPath);
 
         const claimed = await claim(registryPath, "/repo", ["PORT_B", "PORT_A"], {
-            pathExists: candidate => candidate !== "/deleted",
+            holdsConfig: candidate => candidate !== "/deleted",
             testPort: portStates({ 21010: "in-use" }),
             now: impatientClock(),
         });
@@ -1090,7 +1090,7 @@ describe("RangeRegistry.testPort", () => {
 });
 
 describe("RangeRegistry.livingEntries", () => {
-    it("returns the readable ranges of existing folders wherever they sit, without rewriting the file", () => {
+    it("returns the readable living ranges wherever they sit, without rewriting the file", () => {
         const alive = { start: 21002, end: 21003, ports: { PORT_A: 21002, PORT_B: 21003 } };
         const registryPath = createRegistryPath({
             version: 2,
@@ -1162,7 +1162,7 @@ function claim(registryPath: string, folder: string, names: string[], overrides:
         folder,
         names,
         platform: "linux",
-        pathExists: () => true,
+        holdsConfig: () => true,
         testPort: portStates({}),
         now: Date.now,
         ...overrides,
