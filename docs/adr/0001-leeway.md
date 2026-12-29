@@ -64,8 +64,9 @@ can. When the range moves, the CLI warns on stderr; when it stays put but a port
 loopback address (vite on `::1`). A missing address family is skipped. The result is free, in-use or unavailable (reserved, access
 denied). A folder's own in-use ports pass, since they are its running servers; an unavailable port moves the range, so a port the OS
 reserved since the last run relocates the range instead of failing the server. A claim cannot tell its folder's servers from a squatter,
-so it keeps the range and names each in-use port's holder, saying whether a leeway run started it, with `leeway kill` and `leeway move` as
-the fixes; a move takes a range sharing no port with the old one, so the folder's servers that still work restart cleanly.
+so it keeps the range and names the pid on each in-use port, with `leeway kill` and `leeway move` as the fixes. It names no more than the
+pid because the rest needs the process table, which takes seconds on Windows, and a port in use is normal while a folder's server runs. A
+move takes a range sharing no port with the old one, so the folder's servers that still work restart cleanly.
 
 **Lock and writes.** The lock is a directory next to the registry holding one file named by its holder's random token, taken by renaming a
 prepared directory into place so it is never seen empty while held. Waiters retry; a token older than ten seconds is deleted so a crash

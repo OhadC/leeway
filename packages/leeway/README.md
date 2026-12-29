@@ -92,11 +92,11 @@ shares both, so no two folders get the same ports.
   a grown catalogue reaches into another folder's range or onto a port in use. Then the range moves to free ports and leeway warns:
   restart anything still on the old ports.
 - leeway can't tell the folder's own servers from something else on one of its ports, so a claim that finds one in use keeps the range
-  and names the holder with the fix: `leeway kill` for a server of this folder that should not still be running, [`leeway move`](#leeway-move) for anything else.
+  and names the holder's pid with the fix: `leeway kill` for a server of this folder that should not still be running, [`leeway move`](#leeway-move)
+  for anything else. `leeway list` shows the command behind the pid.
 
     ```
-    leeway: 21001 (PORT_API) is in use by pid 4412 (postgres -D data), which leeway did not start; if it's this folder's, leeway kill; if not, leeway move
-    leeway: 21000 (PORT_WEB) is in use by pid 5120 (node.exe vite.js), started by leeway; if it shouldn't still be running, stop it with leeway kill
+    leeway: 21001 (PORT_API) is in use by pid 4412; if it's this folder's, leeway kill; if not, leeway move
     ```
 
 - A deleted folder's range is freed by a later claim that needs room; `leeway release` frees a range right away, whether or not its

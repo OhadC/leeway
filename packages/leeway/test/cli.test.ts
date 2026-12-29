@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { Pools } from "../src/registry/pools.ts";
 import { type RangeEntry, RangeRegistry } from "../src/registry/range-registry.ts";
@@ -29,7 +30,20 @@ http.createServer((request, response) => response.end("ok")).listen(process.env.
 `,
     "inherit.mjs": nestedLeeway("--inherit"),
     "nested.mjs": nestedLeeway("--"),
+    "os-command-recorder.mjs": `import childProcess from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = childProcess;
+fs.writeFileSync("os-commands.txt", "");
+childProcess.spawnSync = (file, ...rest) => {
+    fs.appendFileSync("os-commands.txt", file + "\\n");
+    return spawnSync(file, ...rest);
 };
+syncBuiltinESMExports();
+`,
+};
+
+const LISTENER_SCAN_COMMANDS: Partial<Record<NodeJS.Platform, string>> = { win32: "netstat", linux: "ss", darwin: "lsof" };
 
 const runningLeeways: ChildProcess[] = [];
 
@@ -208,38 +222,37 @@ describe("leeway env", () => {
         expect(LeewayCli.claimedFolders(home)).toEqual([]);
     });
 
-    it("names a squatter on a port of the range, which leeway did not start, with kill and move as fixes, and keeps the range", async () => {
+    it("names the pid on a port of the range from the listener scan alone, with kill and move as fixes, and keeps the range", async () => {
         const { dir, home } = temporaryFolder();
 
         const claimed = LeewayCli.exportedPorts(LeewayCli.run(["env", "--export"], dir, home).stdout);
         const squatter = startSquatter(claimed.PORT_API!);
         await listeningPort(squatter);
-        const result = LeewayCli.run(["env", "--export"], dir, home);
+        const { result, osCommands } = runRecordingOsCommands(["env", "--export"], dir, home);
 
         expect(result.status).toBe(0);
         expect(LeewayCli.exportedPorts(result.stdout)).toEqual(claimed);
-        expect(result.stderr).toMatch(
-            new RegExp(
-                `\\n  PORT_API  ${claimed.PORT_API}\\nleeway: ${claimed.PORT_API} \\(PORT_API\\) is in use by pid ${squatter.pid} \\(.*node.*\\), ` +
-                    "which leeway did not start; if it's this folder's, leeway kill; if not, leeway move\\n$",
-            ),
+        expect(result.stderr).toBe(
+            `leeway: ports ${claimed.PORT_WEB}-${claimed.PORT_API} for ${dir}\n  PORT_WEB  ${claimed.PORT_WEB}\n  PORT_API  ${claimed.PORT_API}\n` +
+                `leeway: ${claimed.PORT_API} (PORT_API) is in use by pid ${squatter.pid}; if it's this folder's, leeway kill; if not, leeway move\n`,
         );
+        expect(osCommands).toEqual([LISTENER_SCAN_COMMANDS[process.platform]]);
     }, 60_000);
 
-    it("names a server a leeway run started on a port of the range, with kill as the fix", async () => {
+    it("claims with the port in use named without a pid when the listener scan fails", async () => {
         const { dir, home } = temporaryFolder();
+        const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
 
-        const port = await listeningPort(startLeeway(["node", "-e", SERVER], dir, home));
-        const result = LeewayCli.run(["env"], dir, home);
+        const claimed = LeewayCli.exportedPorts(LeewayCli.run(["env", "--export"], dir, home).stdout);
+        await listeningPort(startSquatter(claimed.PORT_API!));
+        const result = LeewayCli.run(["env", "--export"], dir, home, { [pathName]: LeewayCli.temporaryDir("leeway-path-") });
 
         expect(result.status).toBe(0);
-        expect(result.stderr).toMatch(
-            new RegExp(
-                `\\nleeway: ${port} \\(PORT_WEB\\) is in use by pid \\d+ \\(.*node.*\\), ` +
-                    "started by leeway; if it shouldn't still be running, stop it with leeway kill\\n$",
-            ),
+        expect(LeewayCli.exportedPorts(result.stdout)).toEqual(claimed);
+        expect(result.stderr).toContain(
+            `\nleeway: ${claimed.PORT_API} (PORT_API) is in use by a process leeway can't see; if it's this folder's, leeway kill; if not, leeway move\n`,
         );
-    }, 60_000);
+    });
 
     it("names nothing for a pinned port or a default port in use", async () => {
         const { dir, home } = temporaryFolder();
@@ -261,12 +274,15 @@ describe("leeway env", () => {
         expect(defaults.stderr).not.toContain("in use");
     });
 
-    it("names nothing when every port of the range is free", () => {
+    it("names nothing and runs no scan when every port of the range is free", () => {
         const { dir, home } = temporaryFolder();
 
         LeewayCli.run(["env"], dir, home);
+        const { result, osCommands } = runRecordingOsCommands(["env"], dir, home);
 
-        expect(LeewayCli.run(["env"], dir, home).stderr).not.toContain("in use");
+        expect(result.status).toBe(0);
+        expect(result.stderr).not.toContain("in use");
+        expect(osCommands).toEqual([]);
     });
 });
 
@@ -679,6 +695,14 @@ function temporaryFolder() {
     Object.entries(FIXTURES).forEach(([name, source]) => fs.writeFileSync(path.join(folder.dir, name), source));
 
     return folder;
+}
+
+function runRecordingOsCommands(args: string[], dir: string, home: string) {
+    const recorder = pathToFileURL(path.join(dir, "os-command-recorder.mjs")).href;
+    const result = LeewayCli.run(args, dir, home, { NODE_OPTIONS: `--import ${recorder}` });
+    const osCommands = fs.readFileSync(path.join(dir, "os-commands.txt"), "utf8").split("\n").filter(Boolean);
+
+    return { result, osCommands };
 }
 
 function startSquatter(port = 0): ChildProcess {
